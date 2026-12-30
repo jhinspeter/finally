@@ -6,6 +6,7 @@ import asyncio
 import logging
 import math
 import random
+from collections.abc import Callable
 
 import numpy as np
 
@@ -209,7 +210,9 @@ class SimulatorDataSource(MarketDataSource):
         price_cache: PriceCache,
         update_interval: float = 0.5,
         event_probability: float = 0.001,
+        on_tick: Callable[[], None] | None = None,
     ) -> None:
+        self._on_tick = on_tick
         self._cache = price_cache
         self._interval = update_interval
         self._event_prob = event_probability
@@ -265,6 +268,8 @@ class SimulatorDataSource(MarketDataSource):
                     prices = self._sim.step()
                     for ticker, price in prices.items():
                         self._cache.update(ticker=ticker, price=price)
+                    if self._on_tick:
+                        self._on_tick()
             except Exception:
                 logger.exception("Simulator step failed")
             await asyncio.sleep(self._interval)
