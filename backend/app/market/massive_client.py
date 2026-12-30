@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 
 from massive import RESTClient
 from massive.rest.models import SnapshotMarketType
@@ -30,7 +31,9 @@ class MassiveDataSource(MarketDataSource):
         api_key: str,
         price_cache: PriceCache,
         poll_interval: float = 15.0,
+        on_tick: Callable[[], None] | None = None,
     ) -> None:
+        self._on_tick = on_tick
         self._api_key = api_key
         self._cache = price_cache
         self._interval = poll_interval
@@ -113,6 +116,8 @@ class MassiveDataSource(MarketDataSource):
                         getattr(snap, "ticker", "???"),
                         e,
                     )
+            if self._on_tick:
+                self._on_tick()
             logger.debug("Massive poll: updated %d/%d tickers", processed, len(self._tickers))
 
         except Exception as e:
