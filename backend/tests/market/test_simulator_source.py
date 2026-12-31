@@ -6,6 +6,7 @@ import pytest
 
 from app.market.cache import PriceCache
 from app.market.simulator import SimulatorDataSource
+from app.market.tickers import TickerError
 
 
 @pytest.mark.asyncio
@@ -135,4 +136,14 @@ class TestSimulatorDataSource:
 
         # Just verify it starts and stops cleanly
         await asyncio.sleep(0.2)
+        await source.stop()
+
+    async def test_add_ticker_validates(self):
+        """Test that add_ticker normalizes symbols and rejects invalid ones."""
+        source = SimulatorDataSource(price_cache=PriceCache())
+        await source.start([])
+        await source.add_ticker(" pypl ")
+        with pytest.raises(TickerError, match="Invalid ticker: BRK.B"):
+            await source.add_ticker("BRK.B")
+        assert source.get_tickers() == ["PYPL"]
         await source.stop()

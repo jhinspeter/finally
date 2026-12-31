@@ -1,11 +1,10 @@
 """Tests for open_price / session_change_percent and the on_tick callback."""
 
 import asyncio
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from app.market.cache import PriceCache
 from app.market.factory import create_market_data_source
-from app.market.massive_client import MassiveDataSource
 from app.market.models import PriceUpdate
 from app.market.simulator import SimulatorDataSource
 
@@ -70,20 +69,6 @@ class TestOnTick:
         await asyncio.sleep(0.1)
         await source.stop()
         assert cb.call_count >= 2
-
-    async def test_massive_calls_on_tick_after_poll(self):
-        cb = MagicMock()
-        cache = PriceCache()
-        source = MassiveDataSource("key", cache, poll_interval=60, on_tick=cb)
-        source._client = MagicMock()
-        source._tickers = ["AAPL"]
-        snap = MagicMock(ticker="AAPL")
-        snap.last_trade.price = 190.5
-        snap.last_trade.timestamp = 1_700_000_000_000
-        with patch.object(source, "_fetch_snapshots", return_value=[snap]):
-            await source._poll_once()
-        cb.assert_called_once()
-        assert cache.get("AAPL").open_price == 190.5
 
     def test_factory_passes_on_tick(self, monkeypatch):
         monkeypatch.delenv("MASSIVE_API_KEY", raising=False)

@@ -42,7 +42,8 @@ class MarketDataSource(ABC):
     async def add_ticker(self, ticker: str) -> None:
         """Add a ticker to the active set. No-op if already present.
 
-        The next update cycle will include this ticker.
+        Raises TickerError if the symbol is not 1-5 letters, or if the provider
+        does not know it. Call only after start().
         """
 
     @abstractmethod
