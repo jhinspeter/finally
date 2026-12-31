@@ -9,8 +9,9 @@ uv sync --extra dev   # Install all dependencies including test/lint tools
 
 ## Running the Server
 
-Always pass `--timeout-graceful-shutdown`: an open SSE stream otherwise keeps uvicorn
-waiting forever on shutdown, and the lifespan cleanup never runs.
+`app/main.py` (the FastAPI app and its lifespan) is not written yet. When it is, always pass
+`--timeout-graceful-shutdown`: an open SSE stream otherwise keeps uvicorn waiting forever on
+shutdown, and the lifespan cleanup never runs.
 
 ```bash
 uv run uvicorn app.main:app --port 8000 --timeout-graceful-shutdown 2

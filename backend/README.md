@@ -21,6 +21,8 @@ FastAPI backend for the FinAlly AI Trading Workstation.
 
 ## Running the Server
 
+`app/main.py` is not written yet. When it exists, start the server with:
+
 ```bash
 uv run uvicorn app.main:app --port 8000 --timeout-graceful-shutdown 2
 ```
