@@ -16,6 +16,8 @@ uv sync --extra dev
 uv run --extra dev market_data_demo.py
 ```
 
+Sudden 2–5% jumps are rare by default (about one every 100 seconds). Add `--event-probability 0.02` to see them often, or `--duration 20` for a shorter run.
+
 Run the tests, linter and formatter check:
 
 ```bash
