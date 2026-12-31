@@ -2,6 +2,8 @@
 
 ## Project Specification
 
+> **Current status:** the market data component is complete; everything else is still to be built. See [Section 14](#14-project-status).
+
 ## 1. Vision
 
 FinAlly (Finance Ally) is a visually stunning AI-powered trading workstation that streams live market data, lets users trade a simulated portfolio, and integrates an LLM chat assistant that can analyze positions and execute trades on the user's behalf. It looks and feels like a modern Bloomberg terminal with an AI copilot.
@@ -187,7 +189,7 @@ The market data source tracks the **union of watchlist tickers and held tickers*
 
 There is no trading day in the simulator, so the reference price for "change %" is the **session open price**: the first price the backend records for a ticker after it starts being tracked (seed price in the simulator; first polled price in Massive mode). `PriceCache` stores it per ticker and it is included in every SSE event, so the frontend does not compute it. If a ticker is removed from the source and later re-added, its open price resets.
 
-*Required change to the completed market module:* `PriceCache` records `open_price` on a ticker's first update, and `PriceUpdate` gains `open_price` and `session_change_percent` fields in `to_dict()`.
+*Implemented:* `PriceCache` records `open_price` on a ticker's first update, and `PriceUpdate.to_dict()` includes `open_price` and `session_change_percent`.
 
 ### Shared Price Cache
 
@@ -290,7 +292,7 @@ Timestamps are ISO 8601 UTC strings (e.g. `2026-12-23T14:05:00Z`). Money is stor
 
 No dedicated background task. A snapshot is recorded:
 - immediately after each successful trade, and
-- every 30 seconds, piggybacking on the market data loop: the market data source accepts an optional `on_tick` callback, called after each cache update batch; the app registers a callback that records a snapshot if the last one is at least 30s old.
+- every 30 seconds, piggybacking on the market data loop: the market data source accepts an optional `on_tick` callback, called at the end of every update cycle (including failed polls and cycles with nothing tracked, so the chart has no gaps); the app registers a callback that records a snapshot if the last one is at least 30s old.
 
 `GET /api/portfolio/history` returns only the last hour of snapshots. Older rows may remain in the table (no cleanup needed).
 
@@ -574,7 +576,7 @@ Priority: backend unit tests first, then a small set of E2E smoke tests. Fronten
 
 ### Backend Unit Tests (pytest) — primary
 
-- Market data: already complete (73 tests); extend for `open_price` / `session_change_percent` and the `on_tick` callback
+- Market data: complete (129 tests, 99% coverage), including `open_price` / `session_change_percent`, the `on_tick` callback and the SSE stream
 - Portfolio: trade execution, average cost, P&L calculations, edge cases (insufficient cash, insufficient shares, zero/negative/rounded-to-zero quantity, sell leaving < 0.1 share, selling at a loss, trading an untracked ticker)
 - Watchlist: add/remove, invalid tickers, removing a held ticker keeps it tracked
 - LLM: structured output parsing for all valid schemas, malformed responses, per-action independent execution, mock mode rules, missing API key message
@@ -596,3 +598,69 @@ Priority: backend unit tests first, then a small set of E2E smoke tests. Fronten
 - Add and remove a ticker from the watchlist
 - Buy shares: cash decreases, position appears; sell all: position disappears
 - AI chat (mocked): send "buy", response appears with the trade shown inline
+
+---
+
+## 14. Project Status
+
+*Last updated: 2026-12-31.* Keep this section current: update it in the same PR as any change that finishes a component or changes what is known to work.
+
+### Components
+
+| Component | Status | Where |
+|---|---|---|
+| Market data (simulator, Massive client, price cache, SSE stream) | **Complete**, reviewed, tested | `backend/app/market/`, `backend/tests/market/` |
+| Database (schema, seed, lazy init) | Not started | `backend/app/db/` (Section 7) |
+| Portfolio and watchlist API | Not started | Sections 8–9 |
+| App entry point (`app/main.py`: lifespan, tracked tickers, snapshot recorder, static files) | Not started | Sections 3, 6–7 |
+| LLM chat | Not started | Section 10 |
+| Frontend | Not started | `frontend/` (Section 11) |
+| Docker and docker-compose | Not started | Section 12 |
+| E2E tests | Not started | `test/` (Section 13) |
+
+### Market data: what works
+
+- **Simulator (default, no key):** correlated GBM moves for any valid symbol; a price is available as soon as a ticker is added.
+- **Massive:** polls snapshots every 15 s, rejects unknown tickers, and tolerates outages and rate limits. It needs a **paid** plan (Section 6).
+- **Cache and stream:** a session open price per ticker; SSE events only when something changed; a heartbeat after 15 s of silence.
+- **`on_tick`:** runs after every cycle, ready for the snapshot recorder.
+- **Quality:** 129 tests pass, stable over repeated runs; `ruff check` and `ruff format` are clean; coverage is 99%.
+
+The API is summarized in `backend/CLAUDE.md`, the design and its rationale in `planning/MARKET_DATA_SUMMARY.md` and `planning/MARKET_DATA_DESIGN.md`, and the review with how each finding was fixed in `planning/MARKET_DATA_REVIEW.md`.
+
+### Known limitations and open items
+
+- **Massive has never run against the live API.** It has been tested only against a local fake server. Test it with a paid key before relying on it.
+- **Free Massive keys give no prices.** An end-of-day fallback was designed but not built (`git show f85f79d:planning/MARKET_INTERFACE.md`).
+- **Simulated prices are not saved.** A restart resets them to the seed prices while average costs persist, so unrealized P&L jumps after a restart.
+- **There is no `.env.example` yet.** When it is added, it should say that `MASSIVE_API_KEY` needs a paid plan.
+- **The automated PR review has not been confirmed to post.** It now has write access and the `--comment` flag (#11), but it skips the PR that changes its own workflow, so the next PR is its first real test.
+
+### Next steps
+
+In dependency order:
+
+1. **Database layer** (`backend/app/db/`): schema, seed data and lazy init, with tests.
+2. **Portfolio and watchlist services and routes** (Sections 8–9). Catch `TickerError` and return a 400. Call `source.remove_ticker()` only when no position is held.
+3. **`app/main.py`**: the lifespan starts the source with watchlist ∪ positions and registers the 30 s snapshot recorder as `on_tick`; it also includes `create_stream_router(cache)` and mounts the static frontend last.
+4. **LLM chat** (Section 10): structured outputs, mock mode, per-action results.
+5. **Frontend** (Section 11).
+6. **Docker** (Section 12): uvicorn must run with `--timeout-graceful-shutdown 2`.
+7. **E2E smoke tests** (Section 13).
+
+### Working conventions
+
+- Work on a branch, open a PR to `main`, and merge with a merge commit.
+- Before opening a PR, run the backend tests and `ruff` from `backend/` with `uv run --extra dev ...`.
+- Keep `backend/CLAUDE.md` and this section in sync with the code.
+
+### History
+
+| PR | Date | Change |
+|---|---|---|
+| #1–#5 | 2026-12-23 to 12-29 | Plan review, README, Claude GitHub workflows, market data design (#4) |
+| #7 | 2026-12-29 | Session open price, `session_change_percent`, `on_tick` |
+| #8 | 2026-12-31 | Fixed Massive mode (wrong URL, missing field); ticker validation |
+| #9 | 2026-12-31 | Market data code review (`MARKET_DATA_REVIEW.md`) |
+| #10 | 2026-12-31 | Fixed all review findings; docs updated to match the code |
+| #11 | 2026-12-31 | PR review workflow gets write access and `--comment` |
