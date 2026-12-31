@@ -163,10 +163,10 @@ Both the simulator and the Massive client implement the same abstract interface.
 
 ### Massive API (Optional)
 
-- REST API polling (not WebSocket) — simpler, works on all tiers
+- REST API polling (not WebSocket) — simpler than streaming
 - Polls for all tracked tickers on a configurable interval
-- Free tier (5 calls/min): poll every 15 seconds
-- Paid tiers: poll every 2-15 seconds depending on tier
+- Needs a **paid** stocks plan: the snapshot endpoint returns 403 on the free plan, so a free key gives no prices (the backend logs this once, clearly). Users without a paid plan should leave `MASSIVE_API_KEY` empty.
+- Polls every 15 seconds by default (`poll_interval`); paid plans have no request limit, so this can be lowered
 - Parses REST response into the same format as the simulator
 
 ### Tracked Tickers
@@ -542,7 +542,7 @@ Stage 2: Python 3.12 slim
   - uv sync (install Python dependencies from lockfile)
   - Copy frontend build output into a static/ directory
   - Expose port 8000
-  - CMD: uvicorn serving FastAPI app
+  - CMD: uvicorn serving FastAPI app, with `--timeout-graceful-shutdown 2` (open SSE streams otherwise block shutdown until Docker kills the process)
 ```
 
 FastAPI serves the static frontend files and all API routes on port 8000. A `.dockerignore` excludes `.env`, `node_modules`, `.venv` and `db/`.

@@ -6,6 +6,13 @@ import time
 from dataclasses import dataclass, field
 
 
+def _percent(price: float, base: float) -> float:
+    """Percentage change from base to price, 0.0 if base is 0."""
+    if base == 0:
+        return 0.0
+    return round((price - base) / base * 100, 4)
+
+
 @dataclass(frozen=True, slots=True)
 class PriceUpdate:
     """Immutable snapshot of a single ticker's price at a point in time."""
@@ -13,8 +20,10 @@ class PriceUpdate:
     ticker: str
     price: float
     previous_price: float
+    # Session open: the first price recorded since the ticker started being tracked.
+    # Required on purpose: forgetting it should fail, not show a plausible 0%.
+    open_price: float
     timestamp: float = field(default_factory=time.time)  # Unix seconds
-    open_price: float | None = None  # Session open; falls back to previous_price if unset
 
     @property
     def change(self) -> float:
@@ -24,22 +33,12 @@ class PriceUpdate:
     @property
     def change_percent(self) -> float:
         """Percentage change from previous update."""
-        if self.previous_price == 0:
-            return 0.0
-        return round((self.price - self.previous_price) / self.previous_price * 100, 4)
-
-    @property
-    def session_open(self) -> float:
-        """Session open price (first price seen after tracking began)."""
-        return self.open_price if self.open_price is not None else self.previous_price
+        return _percent(self.price, self.previous_price)
 
     @property
     def session_change_percent(self) -> float:
         """Percentage change versus the session open price."""
-        base = self.session_open
-        if base == 0:
-            return 0.0
-        return round((self.price - base) / base * 100, 4)
+        return _percent(self.price, self.open_price)
 
     @property
     def direction(self) -> str:
@@ -56,7 +55,7 @@ class PriceUpdate:
             "ticker": self.ticker,
             "price": self.price,
             "previous_price": self.previous_price,
-            "open_price": self.session_open,
+            "open_price": self.open_price,
             "timestamp": self.timestamp,
             "change": self.change,
             "change_percent": self.change_percent,

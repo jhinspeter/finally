@@ -1,15 +1,22 @@
 """Integration tests for SimulatorDataSource."""
 
 import asyncio
+from unittest.mock import MagicMock
 
 import pytest
 
 from app.market.cache import PriceCache
+from app.market.seed_prices import SEED_PRICES
 from app.market.simulator import SimulatorDataSource
 from app.market.tickers import TickerError
 
 
-@pytest.mark.asyncio
+async def wait_for_calls(cb: MagicMock, count: int) -> None:
+    async with asyncio.timeout(5):
+        while cb.call_count < count:
+            await asyncio.sleep(0.005)
+
+
 class TestSimulatorDataSource:
     """Integration tests for the SimulatorDataSource."""
 
@@ -28,15 +35,23 @@ class TestSimulatorDataSource:
     async def test_prices_update_over_time(self):
         """Test that prices are updated periodically."""
         cache = PriceCache()
-        source = SimulatorDataSource(price_cache=cache, update_interval=0.05)
+        tick = MagicMock()
+        source = SimulatorDataSource(price_cache=cache, update_interval=0.01, on_tick=tick)
+        await source.start(["NVDA"])  # Most volatile: moves on ~96% of steps
+
+        await wait_for_calls(tick, 10)
+        assert cache.get_price("NVDA") != SEED_PRICES["NVDA"]
+
+        await source.stop()
+
+    async def test_open_price_is_seed_price(self):
+        """The cache is seeded before the first step, so the session opens at the seed."""
+        cache = PriceCache()
+        tick = MagicMock()
+        source = SimulatorDataSource(price_cache=cache, update_interval=0.01, on_tick=tick)
         await source.start(["AAPL"])
-
-        initial_version = cache.version
-        await asyncio.sleep(0.3)  # Several update cycles
-
-        # Version should have incremented (prices updated)
-        assert cache.version > initial_version
-
+        await wait_for_calls(tick, 3)
+        assert cache.get("AAPL").open_price == SEED_PRICES["AAPL"]
         await source.stop()
 
     async def test_stop_is_clean(self):
@@ -112,26 +127,21 @@ class TestSimulatorDataSource:
         await source.stop()
 
     async def test_custom_update_interval(self):
-        """Test using a custom update interval."""
-        cache = PriceCache()
-        source = SimulatorDataSource(price_cache=cache, update_interval=0.01)
+        """Test that the loop runs at the given interval."""
+        tick = MagicMock()
+        source = SimulatorDataSource(price_cache=PriceCache(), update_interval=0.01, on_tick=tick)
         await source.start(["AAPL"])
-
-        initial_version = cache.version
-        await asyncio.sleep(0.05)  # Should get ~5 updates
-
-        # Should have multiple updates with fast interval
-        assert cache.version > initial_version + 2
-
+        start = asyncio.get_running_loop().time()
+        await wait_for_calls(tick, 6)
+        elapsed = asyncio.get_running_loop().time() - start
         await source.stop()
+        assert elapsed < 1.0  # 6 steps at 0.01s; the default 0.5s would take 3s
 
     async def test_custom_event_probability(self):
         """Test creating source with custom event probability."""
         cache = PriceCache()
         # Very high event probability for testing
-        source = SimulatorDataSource(
-            price_cache=cache, update_interval=0.1, event_probability=1.0
-        )
+        source = SimulatorDataSource(price_cache=cache, update_interval=0.1, event_probability=1.0)
         await source.start(["AAPL"])
 
         # Just verify it starts and stops cleanly
@@ -146,4 +156,22 @@ class TestSimulatorDataSource:
         with pytest.raises(TickerError, match="Invalid ticker: BRK.B"):
             await source.add_ticker("BRK.B")
         assert source.get_tickers() == ["PYPL"]
+        await source.stop()
+
+    async def test_start_normalizes_and_skips_invalid(self):
+        cache = PriceCache()
+        source = SimulatorDataSource(price_cache=cache)
+        await source.start([" aapl ", "AAPL", "BRK.B"])
+        assert source.get_tickers() == ["AAPL"]
+        assert set(cache.get_all()) == {"AAPL"}
+        await source.stop()
+
+    async def test_remove_normalizes_and_ignores_invalid(self):
+        cache = PriceCache()
+        source = SimulatorDataSource(price_cache=cache)
+        await source.start(["AAPL"])
+        await source.remove_ticker("BRK.B")  # No-op, no error
+        await source.remove_ticker(" aapl ")
+        assert source.get_tickers() == []
+        assert "AAPL" not in cache
         await source.stop()

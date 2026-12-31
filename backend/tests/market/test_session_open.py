@@ -43,14 +43,15 @@ class TestSessionOpen:
         assert d["open_price"] == 190.0
         assert d["session_change_percent"] == 1.0
 
-    def test_model_defaults_without_open(self):
-        u = PriceUpdate(ticker="X", price=11.0, previous_price=10.0)
-        assert u.session_open == 10.0
-        assert u.session_change_percent == 10.0
-
     def test_zero_open_is_safe(self):
         u = PriceUpdate(ticker="X", price=1.0, previous_price=0.0, open_price=0.0)
         assert u.session_change_percent == 0.0
+
+
+async def wait_for_calls(cb: MagicMock, count: int) -> None:
+    async with asyncio.timeout(5):
+        while cb.call_count < count:
+            await asyncio.sleep(0.005)
 
 
 class TestOnTick:
@@ -58,17 +59,36 @@ class TestOnTick:
         cb = MagicMock()
         source = SimulatorDataSource(PriceCache(), update_interval=0.01, on_tick=cb)
         await source.start(["AAPL", "GOOGL"])
-        await asyncio.sleep(0.1)
+        await wait_for_calls(cb, 3)
         await source.stop()
-        assert cb.call_count >= 2
 
-    async def test_simulator_survives_on_tick_error(self):
-        cb = MagicMock(side_effect=RuntimeError("boom"))
+    async def test_simulator_ticks_without_tickers(self):
+        """Snapshots must not stop just because nothing is tracked."""
+        cb = MagicMock()
+        source = SimulatorDataSource(PriceCache(), update_interval=0.01, on_tick=cb)
+        await source.start([])
+        await wait_for_calls(cb, 2)
+        await source.stop()
+
+    async def test_simulator_ticks_after_failed_step(self, monkeypatch):
+        cb = MagicMock()
         source = SimulatorDataSource(PriceCache(), update_interval=0.01, on_tick=cb)
         await source.start(["AAPL"])
-        await asyncio.sleep(0.1)
+        monkeypatch.setattr(source._sim, "step", MagicMock(side_effect=RuntimeError("boom")))
+        await wait_for_calls(cb, 3)
         await source.stop()
-        assert cb.call_count >= 2
+
+    async def test_simulator_survives_on_tick_error(self, caplog):
+        cb = MagicMock(side_effect=RuntimeError("boom"))
+        cache = PriceCache()
+        source = SimulatorDataSource(cache, update_interval=0.01, on_tick=cb)
+        await source.start(["NVDA"])  # Most volatile: moves on ~96% of steps
+        version = cache.version
+        await wait_for_calls(cb, 5)
+        await source.stop()
+        assert "on_tick callback failed" in caplog.text
+        assert "Simulator step failed" not in caplog.text
+        assert cache.version > version  # Prices kept moving
 
     def test_factory_passes_on_tick(self, monkeypatch):
         monkeypatch.delenv("MASSIVE_API_KEY", raising=False)

@@ -44,7 +44,7 @@ Set these in a `.env` file in the project root (gitignored). None are needed for
 | Variable | Purpose |
 |---|---|
 | `OPENROUTER_API_KEY` | Enables AI chat (planned) |
-| `MASSIVE_API_KEY` | Uses real market data; leave unset for the simulator |
+| `MASSIVE_API_KEY` | Uses real market data. Needs a **paid** Massive stocks plan (the free plan has no snapshot access, so it gives no prices). Leave unset for the simulator |
 | `LLM_MOCK` | `true` returns fixed AI responses for testing (planned) |
 
 ## Project Layout

@@ -6,12 +6,11 @@ import asyncio
 import logging
 import math
 import random
-from collections.abc import Callable
 
 import numpy as np
 
 from .cache import PriceCache
-from .interface import MarketDataSource
+from .interface import MarketDataSource, OnTick, normalize_all, normalize_or_none
 from .seed_prices import (
     CORRELATION_GROUPS,
     CROSS_GROUP_CORR,
@@ -25,6 +24,10 @@ from .seed_prices import (
 from .tickers import normalize_ticker
 
 logger = logging.getLogger(__name__)
+
+# Chance per ticker per step of a sudden 2-5% move. With 10 tickers at 2 steps/s,
+# that is one event every ~100 s: lively in a demo without swamping the GBM.
+DEFAULT_EVENT_PROBABILITY = 0.0005
 
 
 class GBMSimulator:
@@ -53,7 +56,7 @@ class GBMSimulator:
         self,
         tickers: list[str],
         dt: float = DEFAULT_DT,
-        event_probability: float = 0.001,
+        event_probability: float = DEFAULT_EVENT_PROBABILITY,
     ) -> None:
         self._dt = dt
         self._event_prob = event_probability
@@ -102,12 +105,12 @@ class GBMSimulator:
             diffusion = sigma * math.sqrt(self._dt) * z_correlated[i]
             self._prices[ticker] *= math.exp(drift + diffusion)
 
-            # Random event: ~0.1% chance per tick per ticker
-            # With 10 tickers at 2 ticks/sec, expect an event ~every 50 seconds
+            # Random event. The shock is symmetric in log space, so up and down
+            # moves cancel out: multiplying by (1 + s) then (1 - s) would drift down.
             if random.random() < self._event_prob:
                 shock_magnitude = random.uniform(0.02, 0.05)
                 shock_sign = random.choice([-1, 1])
-                self._prices[ticker] *= 1 + shock_magnitude * shock_sign
+                self._prices[ticker] *= math.exp(shock_magnitude * shock_sign)
                 logger.debug(
                     "Random event on %s: %.1f%% %s",
                     ticker,
@@ -210,8 +213,8 @@ class SimulatorDataSource(MarketDataSource):
         self,
         price_cache: PriceCache,
         update_interval: float = 0.5,
-        event_probability: float = 0.001,
-        on_tick: Callable[[], None] | None = None,
+        event_probability: float = DEFAULT_EVENT_PROBABILITY,
+        on_tick: OnTick | None = None,
     ) -> None:
         self._on_tick = on_tick
         self._cache = price_cache
@@ -221,6 +224,7 @@ class SimulatorDataSource(MarketDataSource):
         self._task: asyncio.Task | None = None
 
     async def start(self, tickers: list[str]) -> None:
+        tickers = normalize_all(tickers)
         self._sim = GBMSimulator(
             tickers=tickers,
             event_probability=self._event_prob,
@@ -254,7 +258,9 @@ class SimulatorDataSource(MarketDataSource):
             logger.info("Simulator: added ticker %s", ticker)
 
     async def remove_ticker(self, ticker: str) -> None:
-        ticker = normalize_ticker(ticker)
+        ticker = normalize_or_none(ticker)
+        if ticker is None:
+            return
         if self._sim:
             self._sim.remove_ticker(ticker)
         self._cache.remove(ticker)
@@ -268,11 +274,9 @@ class SimulatorDataSource(MarketDataSource):
         while True:
             try:
                 if self._sim:
-                    prices = self._sim.step()
-                    for ticker, price in prices.items():
+                    for ticker, price in self._sim.step().items():
                         self._cache.update(ticker=ticker, price=price)
-                    if self._on_tick:
-                        self._on_tick()
             except Exception:
                 logger.exception("Simulator step failed")
+            self._notify_tick()
             await asyncio.sleep(self._interval)

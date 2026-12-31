@@ -7,6 +7,34 @@
 
 ---
 
+## 0. Resolution (2026-12-31, branch `fix/market-data-review`)
+
+All findings below have been addressed. Results after the fixes: **129 tests pass** (stable over 10 runs), `ruff check` and `ruff format --check` are clean, and coverage is **99%** (`stream.py` went from 33% to 97%).
+
+| Finding | Fix |
+|---|---|
+| H1 Massive free plan | Decided to require a paid plan. This is documented in the README, `backend/README.md`, PLAN.md §6, `backend/CLAUDE.md` and the planning docs. The first 403 logs one error explaining the cause (`NO_SNAPSHOT_ACCESS`), and `add_ticker` then says "market data is unavailable". No end-of-day fallback was built. |
+| M1 Shutdown blocked by SSE | `--timeout-graceful-shutdown 2` is documented for the dev command and in PLAN.md §12 for the Dockerfile `CMD`. Verified: without the flag, uvicorn was still running after 12 s and the lifespan shutdown never ran; with it, uvicorn exited in 2.1 s and the lifespan shutdown ran. The generator no longer swallows `CancelledError`, and a test checks this. |
+| M2 Router and stream tests | The router is created inside `create_stream_router()`. The new `test_stream.py` (8 tests) covers the retry line, change-only events, the empty state, the heartbeat, disconnect, cancellation, independent routers and response headers. |
+| M3 `on_tick` | `MarketDataSource._notify_tick()` runs at the end of every cycle in both sources, including failed polls, failed steps and cycles with nothing tracked. Errors are logged as `on_tick callback failed`. The Massive test was inverted, and tests were added for each case. |
+| M4 Events without changes | `version` goes up only when the rounded price changes, and on `remove()`. The stream sends `{}` once the last ticker is removed. |
+| M5 Massive validation | An empty snapshot is checked against the previous-day bar before the ticker is rejected. Adds and removes are serialized with an `asyncio.Lock`, so a remove during an add's lookup wins. Both are tested, and the race test fails when the lock is taken out. Rejecting a ticker during an outage was kept, and the docs now say so. |
+| M6 Docs | `MARKET_DATA_SUMMARY.md`, `MARKET_INTERFACE.md` and `backend/CLAUDE.md` were rewritten to match the code. `MARKET_SIMULATOR.md` was updated. `MARKET_DATA_DESIGN.md` is marked as implemented and lists where the built code differs. `backend/README.md` had wrong commands (`uv sync --dev` does not install the `dev` extra), which are fixed. |
+| L1 | `open_price` is a required field. |
+| L2 | `timestamp is None` check. The Massive docstring says that prices are stamped with poll time. |
+| L3 | One rule: every source method normalizes its input. `start()` skips invalid symbols and `remove_ticker()` ignores them. |
+| L4 | Shocks are now `×exp(±s)`, which has no downward bias (tested deterministically), and the default probability is 0.0005. Measured median one-hour move: 4.9%, down from 6.7%. |
+| L5 | `: ping` heartbeat after 15 s of silence; the `Connection` header was removed. |
+| L6 | `massive>=2.2,<3`; `rich` moved to the `dev` extra. The demo runs with `uv run --extra dev`. |
+| L7 | Formatted. The redundant `conftest` fixture and `asyncio` mark were removed. Timing-based tests now wait for `on_tick` counts. Added tests for the 10-ticker matrix, the measured correlation and concurrent writers. Some tests still use private attributes where there is no public equivalent (`_cholesky`, `_client`, `_on_tick`, `_sim`, `_poll_once`). |
+| L8 | Logs the de-duplicated ticker count; the rounding test is simpler. |
+
+Still open: Massive mode has never been run against the live API.
+
+The original review follows unchanged.
+
+---
+
 ## 1. Verdict
 
 The **simulator path is ready** for the API layer to build on. The cache, the `PriceUpdate` model, ticker validation, the GBM simulator and the `on_tick` hook do what PLAN.md asks, and they are well tested. The Massive rewrite in PR #8 is a real improvement: its tests now run the real `RESTClient` against a local fake server, the kind of test that would have caught the earlier wrong-URL and missing-field bugs.

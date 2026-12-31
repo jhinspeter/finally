@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable
 
 from .cache import PriceCache
-from .interface import MarketDataSource
+from .interface import MarketDataSource, OnTick
 from .massive_client import MassiveDataSource
 from .simulator import SimulatorDataSource
 
@@ -15,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 def create_market_data_source(
-    price_cache: PriceCache, on_tick: Callable[[], None] | None = None
+    price_cache: PriceCache, on_tick: OnTick | None = None
 ) -> MarketDataSource:
     """Create the appropriate market data source based on environment variables.
 

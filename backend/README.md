@@ -14,42 +14,51 @@ FastAPI backend for the FinAlly AI Trading Workstation.
     - `factory.py` - Data source factory
     - `stream.py` - SSE streaming endpoint
     - `seed_prices.py` - Default ticker prices and parameters
+    - `tickers.py` - Ticker validation (`normalize_ticker`, `TickerError`)
 
 - `tests/` - Unit and integration tests
   - `market/` - Market data tests
+
+## Running the Server
+
+```bash
+uv run uvicorn app.main:app --port 8000 --timeout-graceful-shutdown 2
+```
+
+`--timeout-graceful-shutdown` stops open SSE streams from blocking shutdown.
 
 ## Running Tests
 
 ```bash
 # Install dependencies
-uv sync --dev
+uv sync --extra dev
 
 # Run all tests
-uv run pytest
+uv run --extra dev pytest
 
 # Run with coverage
-uv run pytest --cov=app --cov-report=html
+uv run --extra dev pytest --cov=app --cov-report=html
 
 # Run specific test file
-uv run pytest tests/market/test_simulator.py
+uv run --extra dev pytest tests/market/test_simulator.py
 
 # Run with verbose output
-uv run pytest -v
+uv run --extra dev pytest -v
 ```
 
 ## Environment Variables
 
-- `MASSIVE_API_KEY` - Optional. If set, use real market data from Massive API. If not set, use the built-in simulator.
+- `MASSIVE_API_KEY` - Optional. If set, use real market data from Massive API. Needs a paid Massive stocks plan: the free plan has no snapshot access and gives no prices. If not set, use the built-in simulator.
 
 ## Development
 
 ```bash
 # Install dependencies
-uv sync --dev
+uv sync --extra dev
 
 # Run linter
-uv run ruff check .
+uv run --extra dev ruff check .
 
 # Format code
-uv run ruff format .
+uv run --extra dev ruff format .
 ```
