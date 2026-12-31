@@ -1,201 +1,198 @@
-"""Tests for MassiveDataSource (mocked)."""
+"""Tests for MassiveDataSource, run against a local fake of the Massive API.
 
-from unittest.mock import MagicMock, patch
+The real RESTClient is used, so a wrong URL or field name fails the tests.
+"""
+
+import asyncio
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 import pytest
+from massive import RESTClient
 
 from app.market.cache import PriceCache
 from app.market.massive_client import MassiveDataSource
+from app.market.tickers import TickerError
+
+SNAPSHOT_PATH = "/v2/snapshot/locale/us/markets/stocks/tickers"
 
 
-def _make_snapshot(ticker: str, price: float, timestamp_ms: int) -> MagicMock:
-    """Create a mock Massive snapshot object."""
-    snap = MagicMock()
-    snap.ticker = ticker
-    snap.last_trade = MagicMock()
-    snap.last_trade.price = price
-    snap.last_trade.timestamp = timestamp_ms
-    return snap
+class FakeMassive:
+    """Serves self.snapshots in the API's raw JSON format."""
+
+    def __init__(self) -> None:
+        self.snapshots: dict[str, dict] = {}
+        self.status = 200
+        self.requests = 0
+        self.gate = threading.Event()  # Clear it to hold responses in flight
+        self.gate.set()
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                url = urlparse(self.path)
+                fake.requests += 1
+                fake.gate.wait(5)
+                wanted = parse_qs(url.query)["tickers"][0].split(",")
+                found = [{"ticker": t, **fake.snapshots[t]} for t in wanted if t in fake.snapshots]
+                body = json.dumps({"status": "OK", "tickers": found}).encode()
+                self.send_response(fake.status if url.path == SNAPSHOT_PATH else 404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
 
 
-@pytest.mark.asyncio
-class TestMassiveDataSource:
-    """Unit tests for MassiveDataSource with mocked API."""
+def trade(price: float) -> dict:
+    return {"lastTrade": {"p": price, "s": 100, "t": 1766491200512000000, "x": 4}}
 
-    async def test_poll_updates_cache(self):
-        """Test that polling updates the cache."""
-        cache = PriceCache()
-        source = MassiveDataSource(
-            api_key="test-key",
-            price_cache=cache,
-            poll_interval=60.0,  # Long interval so the loop doesn't auto-poll
-        )
-        source._tickers = ["AAPL", "GOOGL"]
-        source._client = MagicMock()  # Satisfy the _poll_once guard
 
-        mock_snapshots = [
-            _make_snapshot("AAPL", 190.50, 1707580800000),
-            _make_snapshot("GOOGL", 175.25, 1707580800000),
-        ]
+@pytest.fixture
+def api():
+    fake = FakeMassive()
+    yield fake
+    fake.server.shutdown()
+    fake.server.server_close()
 
-        with patch.object(source, "_fetch_snapshots", return_value=mock_snapshots):
-            await source._poll_once()
 
-        assert cache.get_price("AAPL") == 190.50
-        assert cache.get_price("GOOGL") == 175.25
+@pytest.fixture
+def cache():
+    return PriceCache()
 
-    async def test_malformed_snapshot_skipped(self):
-        """Test that malformed snapshots are skipped gracefully."""
-        cache = PriceCache()
-        source = MassiveDataSource(
-            api_key="test-key",
-            price_cache=cache,
-            poll_interval=60.0,
-        )
-        source._tickers = ["AAPL", "BAD"]
-        source._client = MagicMock()  # Satisfy the _poll_once guard
 
-        good_snap = _make_snapshot("AAPL", 190.50, 1707580800000)
-        bad_snap = MagicMock()
-        bad_snap.ticker = "BAD"
-        bad_snap.last_trade = None  # Will cause AttributeError
+@pytest.fixture
+async def source(api, cache):
+    source = MassiveDataSource(api_key="test-key", price_cache=cache, poll_interval=60.0)
+    source._client = RESTClient(api_key="test-key", base=api.url, retries=0)
+    yield source
+    await source.stop()
 
-        with patch.object(source, "_fetch_snapshots", return_value=[good_snap, bad_snap]):
-            await source._poll_once()
 
-        # Good ticker processed, bad one skipped
-        assert cache.get_price("AAPL") == 190.50
-        assert cache.get_price("BAD") is None
+async def test_start_fills_cache(api, cache, source):
+    api.snapshots = {"AAPL": trade(190.50), "GOOGL": trade(175.25)}
+    await source.start(["AAPL", "GOOGL"])
+    assert cache.get_price("AAPL") == 190.50
+    assert cache.get_price("GOOGL") == 175.25
+    assert api.requests == 1
 
-    async def test_api_error_does_not_crash(self):
-        """Test that API errors don't crash the poller."""
-        cache = PriceCache()
-        source = MassiveDataSource(
-            api_key="test-key",
-            price_cache=cache,
-            poll_interval=60.0,
-        )
-        source._tickers = ["AAPL"]
-        source._client = MagicMock()  # Satisfy the _poll_once guard
 
-        with patch.object(source, "_fetch_snapshots", side_effect=Exception("network error")):
-            await source._poll_once()  # Should not raise
+@pytest.mark.parametrize(
+    "snapshot, expected",
+    [
+        ({**trade(10.0), "min": {"c": 11.0}, "day": {"c": 12.0}, "prevDay": {"c": 13.0}}, 10.0),
+        ({"min": {"c": 11.0}, "day": {"c": 12.0}, "prevDay": {"c": 13.0}}, 11.0),
+        ({"min": {"c": 0}, "day": {"c": 0}, "prevDay": {"c": 13.0}}, 13.0),
+        ({"min": {"c": 0}, "day": {"c": 0}}, None),
+    ],
+)
+async def test_price_fallbacks(api, cache, source, snapshot, expected):
+    api.snapshots = {"AAPL": snapshot, "GOOGL": trade(175.25)}
+    await source.start(["AAPL", "GOOGL"])
+    assert cache.get_price("AAPL") == expected
+    assert cache.get_price("GOOGL") == 175.25
 
-        assert cache.get_price("AAPL") is None  # No update happened
 
-    async def test_timestamp_conversion(self):
-        """Test that timestamps are converted from milliseconds to seconds."""
-        cache = PriceCache()
-        source = MassiveDataSource(
-            api_key="test-key",
-            price_cache=cache,
-            poll_interval=60.0,
-        )
-        source._tickers = ["AAPL"]
-        source._client = MagicMock()  # Satisfy the _poll_once guard
+@pytest.mark.parametrize("status", [401, 403, 429, 500])
+async def test_failed_poll_keeps_last_prices(api, cache, source, status):
+    api.snapshots = {"AAPL": trade(190.50)}
+    await source.start(["AAPL"])
+    api.status = status
+    await source._poll_once()
+    assert cache.get_price("AAPL") == 190.50
+    assert api.requests == 2  # No client-side retries
 
-        mock_snapshots = [_make_snapshot("AAPL", 190.50, 1707580800000)]
 
-        with patch.object(source, "_fetch_snapshots", return_value=mock_snapshots):
-            await source._poll_once()
+async def test_no_request_without_tickers(api, source):
+    await source.start([])
+    assert api.requests == 0
 
-        update = cache.get("AAPL")
-        assert update is not None
-        assert update.timestamp == 1707580800.0  # Converted to seconds
 
-    async def test_add_ticker(self):
-        """Test adding a ticker."""
-        cache = PriceCache()
-        source = MassiveDataSource(api_key="test-key", price_cache=cache)
+async def test_add_ticker_has_price_immediately(api, cache, source):
+    api.snapshots = {"PYPL": trade(65.0)}
+    await source.start([])
+    await source.add_ticker("PYPL")
+    assert source.get_tickers() == ["PYPL"]
+    assert cache.get_price("PYPL") == 65.0
 
-        await source.add_ticker("AAPL")
-        assert "AAPL" in source.get_tickers()
 
-    async def test_add_ticker_uppercase_normalization(self):
-        """Test that tickers are normalized to uppercase."""
-        cache = PriceCache()
-        source = MassiveDataSource(api_key="test-key", price_cache=cache)
+async def test_add_unknown_ticker_rejected(source):
+    await source.start([])
+    with pytest.raises(TickerError, match="Unknown ticker: XYZQ"):
+        await source.add_ticker("XYZQ")
+    assert source.get_tickers() == []
 
-        await source.add_ticker("aapl")
-        assert "AAPL" in source.get_tickers()
 
-    async def test_add_ticker_strips_whitespace(self):
-        """Test that ticker whitespace is stripped."""
-        cache = PriceCache()
-        source = MassiveDataSource(api_key="test-key", price_cache=cache)
+async def test_add_ticker_during_outage_rejected(api, source):
+    await source.start([])
+    api.status = 429
+    with pytest.raises(TickerError, match="Could not verify PYPL"):
+        await source.add_ticker("PYPL")
+    assert source.get_tickers() == []
 
-        await source.add_ticker("  AAPL  ")
-        assert "AAPL" in source.get_tickers()
 
-    async def test_remove_ticker(self):
-        """Test removing a ticker."""
-        cache = PriceCache()
-        source = MassiveDataSource(api_key="test-key", price_cache=cache)
-        source._tickers = ["AAPL", "GOOGL"]
-        cache.update("AAPL", 190.00)
+async def test_ticker_removed_during_poll_stays_removed(api, cache, source):
+    api.snapshots = {"AAPL": trade(190.50)}
+    await source.start(["AAPL"])
+    api.gate.clear()
+    poll = asyncio.create_task(source._poll_once())
+    while api.requests < 2:
+        await asyncio.sleep(0.01)
+    await source.remove_ticker("AAPL")
+    api.gate.set()
+    await poll
+    assert "AAPL" not in cache
 
-        await source.remove_ticker("AAPL")
-        assert "AAPL" not in source.get_tickers()
-        assert cache.get("AAPL") is None
 
-    async def test_get_tickers(self):
-        """Test getting the list of active tickers."""
-        cache = PriceCache()
-        source = MassiveDataSource(api_key="test-key", price_cache=cache)
-        source._tickers = ["AAPL", "GOOGL"]
+async def test_poll_loop_updates_and_ticks(api, cache, source):
+    ticks = []
+    source._interval = 0.01
+    source._on_tick = lambda: ticks.append(cache.get_price("AAPL"))
+    api.snapshots = {"AAPL": trade(190.00)}
+    await source.start(["AAPL"])
+    api.snapshots = {"AAPL": trade(191.00)}
+    async with asyncio.timeout(5):
+        while 191.00 not in ticks:
+            await asyncio.sleep(0.01)
+    assert ticks[0] == 190.00
+    assert cache.get("AAPL").open_price == 190.00
 
-        tickers = source.get_tickers()
-        assert tickers == ["AAPL", "GOOGL"]
 
-    async def test_empty_tickers_skips_poll(self):
-        """Test that polling is skipped when there are no tickers."""
-        cache = PriceCache()
-        source = MassiveDataSource(api_key="test-key", price_cache=cache)
-        source._tickers = []
+async def test_stop_is_idempotent(source):
+    await source.start([])
+    await source.stop()
+    await source.stop()
+    assert source._task is None
 
-        # Should not call _fetch_snapshots
-        with patch.object(source, "_fetch_snapshots") as mock_fetch:
-            await source._poll_once()
-            mock_fetch.assert_not_called()
 
-    async def test_stop_is_idempotent(self):
-        """Test that stop() can be called multiple times."""
-        cache = PriceCache()
-        source = MassiveDataSource(api_key="test-key", price_cache=cache)
+async def test_failed_poll_does_not_tick(api, source):
+    ticks = []
+    source._on_tick = lambda: ticks.append(1)
+    api.snapshots = {"AAPL": trade(190.00)}
+    await source.start(["AAPL"])
+    api.status = 500
+    await source._poll_once()
+    assert ticks == [1]
 
-        await source.stop()
-        await source.stop()  # Should not raise
 
-    async def test_stop_cancels_task(self):
-        """Test that stop() cancels the polling task."""
-        cache = PriceCache()
-        source = MassiveDataSource(api_key="test-key", price_cache=cache, poll_interval=10.0)
+async def test_add_and_remove_normalize(api, source):
+    api.snapshots = {"PYPL": trade(65.0)}
+    await source.start([])
+    await source.add_ticker(" pypl ")
+    assert source.get_tickers() == ["PYPL"]
+    await source.remove_ticker("pypl")
+    assert source.get_tickers() == []
 
-        # Mock the client and start
-        with patch("app.market.massive_client.RESTClient"):
-            with patch.object(source, "_fetch_snapshots", return_value=[]):
-                await source.start(["AAPL"])
 
-        # Verify task is running
-        assert source._task is not None
-        assert not source._task.done()
-
-        # Stop and verify task is cancelled
-        await source.stop()
-        assert source._task is None
-
-    async def test_start_immediate_poll(self):
-        """Test that start() does an immediate poll before starting the loop."""
-        cache = PriceCache()
-        source = MassiveDataSource(api_key="test-key", price_cache=cache, poll_interval=60.0)
-
-        mock_snapshots = [_make_snapshot("AAPL", 190.50, 1707580800000)]
-
-        with patch("app.market.massive_client.RESTClient"):
-            with patch.object(source, "_fetch_snapshots", return_value=mock_snapshots):
-                await source.start(["AAPL"])
-
-        # Cache should have data immediately from the first poll
-        assert cache.get_price("AAPL") == 190.50
-
-        await source.stop()
+async def test_invalid_format_makes_no_request(api, source):
+    await source.start([])
+    with pytest.raises(TickerError, match="Invalid ticker"):
+        await source.add_ticker("BRK.B")
+    assert api.requests == 0

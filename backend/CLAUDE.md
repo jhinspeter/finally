@@ -29,6 +29,8 @@ from app.market import PriceCache, PriceUpdate, MarketDataSource, create_market_
 
 - **`MarketDataSource`** — Abstract interface implemented by `SimulatorDataSource` and `MassiveDataSource`. Lifecycle: `start(tickers)` -> `add_ticker()` / `remove_ticker()` -> `stop()`.
 
+- **`normalize_ticker(raw)`** — Trims, uppercases and checks `^[A-Z]{1,5}$`. Raises `TickerError`, whose message is safe to show to the user (return it as a 400). `add_ticker()` raises it too; in Massive mode also for unknown symbols, after one API lookup.
+
 - **`create_market_data_source(cache)`** — Factory. Returns `MassiveDataSource` if `MASSIVE_API_KEY` is set, otherwise `SimulatorDataSource`.
 
 ### SSE Streaming
