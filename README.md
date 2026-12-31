@@ -59,7 +59,7 @@ Set these in a `.env` file in the project root (gitignored). None are needed for
 
 - `backend/` — Python backend ([details](backend/README.md))
 - `planning/` — project spec ([PLAN.md](planning/PLAN.md)), the [market data summary](planning/MARKET_DATA_SUMMARY.md) and the [market data review](planning/MARKET_DATA_REVIEW.md)
-- `.github/workflows/` — Claude Code workflows: an automated review of each pull request, and replies to `@claude` mentions in issues and pull requests
+- `.github/workflows/` — Claude Code workflows: an automated review of each pull request (posted as a PR comment), and replies to `@claude` mentions in issues and pull requests
 
 ## License
 

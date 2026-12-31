@@ -634,7 +634,6 @@ The API is summarized in `backend/CLAUDE.md`, the design and its rationale in `p
 - **Free Massive keys give no prices.** An end-of-day fallback was designed but not built (`git show f85f79d:planning/MARKET_INTERFACE.md`).
 - **Simulated prices are not saved.** A restart resets them to the seed prices while average costs persist, so unrealized P&L jumps after a restart.
 - **There is no `.env.example` yet.** When it is added, it should say that `MASSIVE_API_KEY` needs a paid plan.
-- **The automated PR review has not been confirmed to post.** It now has write access and the `--comment` flag (#11), but it skips the PR that changes its own workflow, so the next PR is its first real test.
 
 ### Next steps
 
@@ -664,3 +663,4 @@ In dependency order:
 | #9 | 2026-12-31 | Market data code review (`MARKET_DATA_REVIEW.md`) |
 | #10 | 2026-12-31 | Fixed all review findings; docs updated to match the code |
 | #11 | 2026-12-31 | PR review workflow gets write access and `--comment` |
+| #12 | 2026-12-31 | README update and this status section; first PR where the automated review posted its findings |
