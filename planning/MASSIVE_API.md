@@ -29,7 +29,7 @@ This decides which endpoint to use.
 | Developer | Unlimited | Yes | 15 min delayed | Yes | Yes, 10 years |
 | Advanced | Unlimited | Yes | Real time | Yes, plus `last_quote` | Yes, all history |
 
-- **A free key cannot get intraday prices.** It can only get end-of-day bars.
+- **A free key cannot get intraday prices.** It can only get end-of-day bars. FinAlly uses only the snapshot endpoint, so it **needs a paid plan**; with a free key it logs one error and shows no prices.
 - Only Advanced (and Business) is truly real time.
 - The request limit is counted per asset class, not per account.
 

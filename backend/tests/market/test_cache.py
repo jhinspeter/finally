@@ -1,5 +1,7 @@
 """Tests for PriceCache."""
 
+import threading
+
 from app.market.cache import PriceCache
 
 
@@ -58,13 +60,53 @@ class TestPriceCache:
         assert set(all_prices.keys()) == {"AAPL", "GOOGL"}
 
     def test_version_increments(self):
-        """Test that version counter increments."""
+        """Test that version counter increments when a price changes."""
         cache = PriceCache()
         v0 = cache.version
         cache.update("AAPL", 190.00)
         assert cache.version == v0 + 1
         cache.update("AAPL", 191.00)
         assert cache.version == v0 + 2
+
+    def test_version_ignores_unchanged_price(self):
+        """Re-recording the same (rounded) price stores it but sends no SSE event."""
+        cache = PriceCache()
+        cache.update("AAPL", 190.00)
+        cache.update("AAPL", 191.00)
+        version = cache.version
+        update = cache.update("AAPL", 191.001, timestamp=5.0)
+        assert update.direction == "flat"
+        assert cache.get("AAPL").timestamp == 5.0
+        assert cache.version == version
+
+    def test_version_increments_on_remove(self):
+        """Removing a tracked ticker is a visible change; removing it again is not."""
+        cache = PriceCache()
+        cache.update("AAPL", 190.00)
+        version = cache.version
+        cache.remove("AAPL")
+        assert cache.version == version + 1
+        cache.remove("AAPL")
+        assert cache.version == version + 1
+
+    def test_concurrent_writers(self):
+        """Writes from several threads are all counted and none are lost."""
+        cache = PriceCache()
+        tickers = [f"T{chr(65 + i)}" for i in range(8)]
+
+        def write(ticker: str) -> None:
+            for i in range(1, 501):
+                cache.update(ticker, float(i))
+
+        threads = [threading.Thread(target=write, args=(t,)) for t in tickers]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        assert cache.version == len(tickers) * 500
+        assert all(cache.get_price(t) == 500.0 for t in tickers)
+        assert all(cache.get(t).open_price == 1.0 for t in tickers)
 
     def test_get_price_convenience(self):
         """Test the convenience get_price method."""
@@ -95,6 +137,11 @@ class TestPriceCache:
         custom_ts = 1234567890.0
         update = cache.update("AAPL", 190.50, timestamp=custom_ts)
         assert update.timestamp == custom_ts
+
+    def test_zero_timestamp_is_kept(self):
+        """A timestamp of 0.0 is a value, not 'missing'."""
+        cache = PriceCache()
+        assert cache.update("AAPL", 190.50, timestamp=0.0).timestamp == 0.0
 
     def test_price_rounding(self):
         """Test that prices are rounded to 2 decimal places."""

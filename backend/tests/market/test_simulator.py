@@ -1,5 +1,10 @@
 """Tests for GBMSimulator."""
 
+import math
+import random
+
+import numpy as np
+
 from app.market.seed_prices import SEED_PRICES
 from app.market.simulator import GBMSimulator
 
@@ -45,7 +50,7 @@ class TestGBMSimulator:
         """Test that adding a duplicate ticker is a no-op."""
         sim = GBMSimulator(tickers=["AAPL"])
         sim.add_ticker("AAPL")
-        assert len(sim._tickers) == 1
+        assert sim.get_tickers() == ["AAPL"]
 
     def test_remove_nonexistent_is_noop(self):
         """Test that removing a non-existent ticker is a no-op."""
@@ -123,9 +128,50 @@ class TestGBMSimulator:
     def test_prices_rounded_to_two_decimals(self):
         """Test that prices are rounded to 2 decimal places."""
         sim = GBMSimulator(tickers=["AAPL"])
-        result = sim.step()
-        price_str = str(result["AAPL"])
-        # Check that we have at most 2 decimal places
-        if '.' in price_str:
-            decimal_part = price_str.split('.')[1]
-            assert len(decimal_part) <= 2
+        for _ in range(100):
+            price = sim.step()["AAPL"]
+            assert round(price, 2) == price
+
+    def test_full_default_watchlist_correlation(self):
+        """The 10 default tickers plus unknown ones give a valid correlation matrix."""
+        tickers = list(SEED_PRICES) + ["PYPL", "ZZZZ"]
+        sim = GBMSimulator(tickers=tickers)
+        corr = sim._cholesky @ sim._cholesky.T
+        assert np.allclose(np.diag(corr), 1.0)
+        assert math.isclose(corr[0, 1], 0.6)  # AAPL-GOOGL, both tech
+        assert set(sim.step()) == set(tickers)
+
+    def test_correlated_moves(self):
+        """Tech stocks move together at about the target correlation."""
+        np.random.seed(1)
+        random.seed(1)
+        sim = GBMSimulator(tickers=["AAPL", "MSFT"], event_probability=0)
+        log_returns = []
+        prev = (sim.get_price("AAPL"), sim.get_price("MSFT"))
+        for _ in range(5000):
+            sim.step()
+            now = (sim.get_price("AAPL"), sim.get_price("MSFT"))
+            log_returns.append([math.log(n / p) for n, p in zip(now, prev)])
+            prev = now
+        rho = np.corrcoef(np.array(log_returns).T)[0, 1]
+        assert 0.55 < rho < 0.65
+
+    def test_events_have_no_downward_bias(self, monkeypatch):
+        """Shocks are symmetric in log space: an equal up and down move cancel out.
+
+        With (1 + s) then (1 - s), a 4% shock each way would lose 0.16%.
+        """
+        signs = iter([1, -1])
+        monkeypatch.setattr("app.market.simulator.random.uniform", lambda a, b: 0.04)
+        monkeypatch.setattr("app.market.simulator.random.choice", lambda seq: next(signs))
+        sim = GBMSimulator(tickers=["AAPL"], dt=0, event_probability=1.0)
+        up = sim.step()["AAPL"]
+        assert math.isclose(up, round(190.0 * math.exp(0.04), 2))
+        sim.step()
+        assert math.isclose(sim.get_price("AAPL"), 190.0)
+
+    def test_no_events_when_probability_zero(self):
+        sim = GBMSimulator(tickers=["AAPL"], dt=0, event_probability=0)
+        for _ in range(100):
+            sim.step()
+        assert sim.get_price("AAPL") == SEED_PRICES["AAPL"]

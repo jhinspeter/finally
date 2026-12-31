@@ -2,7 +2,20 @@
 
 Implementation guide for `backend/app/market/`: one interface over two price sources (a simulator and the Massive REST API), a shared price cache, and the SSE stream. It implements Section 6 of [PLAN.md](PLAN.md) and replaces [archive/MARKET_DATA_DESIGN.md](archive/MARKET_DATA_DESIGN.md).
 
-**Status.** The simulator, cache and stream already exist in the repo and work. This document is the target state: it adds the features PLAN.md now requires and fixes Massive mode, which does not work today. Section 1 lists the differences. The code blocks for `app/market/` are complete files unless marked otherwise. They were run together as a prototype (95 tests passing, ruff clean, live SSE checked with `curl`), but have **not** been applied to `backend/`. Massive mode was tested against a local fake of the API, not with a real key.
+**Status: implemented** (December 2026). Everything below has been applied to `backend/` and reviewed ([MARKET_DATA_REVIEW.md](MARKET_DATA_REVIEW.md)). **The code in `backend/app/market/` is now the source of truth**: the code blocks here are the design prototype and are kept for their reasoning. Where the built code differs:
+
+| Topic | Built code |
+|---|---|
+| Ticker normalization | Every source method normalizes its input (`start()` skips invalid symbols, `remove_ticker()` ignores them), instead of "sources trust clean input" (Section 5) |
+| Massive ticker check | A snapshot lookup, then the previous-day bar if the snapshot is empty. Adds and removes are serialized with an `asyncio.Lock`. |
+| Massive free plan | Decided: a paid plan is required and documented (Section 1). A 403 is logged once with an explanation. No end-of-day fallback was built. |
+| `on_tick` in Massive | Also called once from `start()`, after the first poll |
+| SSE | Sends `{}` once the last ticker is removed; sends a `: ping` heartbeat after 15 s of silence; does not swallow `CancelledError`; no `Connection` header |
+| Simulator events | Default probability 0.0005 (was 0.001); shocks are `×exp(±s)`, so they have no downward bias |
+| Shutdown | Run uvicorn with `--timeout-graceful-shutdown 2`. Open SSE streams otherwise block shutdown (verified). |
+| Dependencies | `massive>=2.2,<3`; `rich` is in the `dev` extra |
+
+Massive mode has still been tested only against a local fake of the API, not with a real key.
 
 ## Contents
 
@@ -48,11 +61,13 @@ Bugs 1 and 2 went unnoticed because the tests use `MagicMock` snapshots, which a
 | Ticker format validation, `^[A-Z]{1,5}$` | `tickers.py` (new) |
 | Massive: check a ticker exists before accepting it | `massive_client.py` |
 
-### Decision needed: Massive free tier
+### Decision: Massive free tier (resolved: paid plan required)
 
 PLAN.md assumes the free tier can poll every 15 seconds. According to Massive's documentation as shown in search results (the site could not be opened to confirm), the snapshot endpoint is **not included in the free Basic plan**. It is 15-minute delayed on Starter and Developer and real-time on Advanced, and Starter snapshots contain no last trade.
 
 If so, a free key gives 403 on every poll and no prices at all. This design logs the error and keeps running. The recommendation is to state in the README and `.env.example` that `MASSIVE_API_KEY` needs a paid plan and that everyone else should leave it empty. Check this with a real key before implementing.
+
+**Resolved:** the README, `backend/README.md` and PLAN.md §6 now state that a paid plan is needed, and the source logs one clear error on the first 403. There is no `.env.example` yet; whoever adds it should include the same note.
 
 ---
 

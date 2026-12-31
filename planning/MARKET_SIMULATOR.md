@@ -2,7 +2,7 @@
 
 How FinAlly simulates stock prices when `MASSIVE_API_KEY` is not set. It is one of the two sources behind the [market data interface](MARKET_INTERFACE.md).
 
-**Status**: built in `backend/app/market/simulator.py` and `seed_prices.py`. The only missing part is the `on_tick` callback. The figures below were measured from that code.
+**Status**: built in `backend/app/market/simulator.py` and `seed_prices.py`, including the `on_tick` callback. The figures below were measured from that code.
 
 ## Approach
 
@@ -36,7 +36,9 @@ The matrix is rebuilt only when a ticker is added or removed.
 
 ### Random events
 
-On each step, each ticker has a 0.1% chance of jumping 2–5% up or down. With 10 tickers, that is about one event every 50 seconds.
+On each step, each ticker has a 0.05% chance (`DEFAULT_EVENT_PROBABILITY = 0.0005`) of jumping 2–5% up or down. With 10 tickers, that is about one event every 100 seconds.
+
+The jump multiplies the price by `exp(±s)`, so it is symmetric in log space: an up move and a down move of the same size cancel out. Multiplying by `(1 ± s)` instead would pull prices down over time, by about 0.5% per hour per ticker at a 0.1% event rate.
 
 ## Parameters
 
@@ -68,7 +70,7 @@ Seed prices are plausible starting points, not current market prices.
 
 ```python
 class GBMSimulator:
-    def __init__(self, tickers, dt=DEFAULT_DT, event_probability=0.001): ...
+    def __init__(self, tickers, dt=DEFAULT_DT, event_probability=DEFAULT_EVENT_PROBABILITY): ...
     def step(self) -> dict[str, float]: ...        # Advance every ticker once
     def add_ticker(self, ticker: str) -> None: ...
     def remove_ticker(self, ticker: str) -> None: ...
@@ -88,7 +90,7 @@ for i, ticker in enumerate(self._tickers):
     self._prices[ticker] *= math.exp(drift + diffusion)
 
     if random.random() < self._event_prob:
-        self._prices[ticker] *= 1 + random.uniform(0.02, 0.05) * random.choice([-1, 1])
+        self._prices[ticker] *= math.exp(random.uniform(0.02, 0.05) * random.choice([-1, 1]))
 
     result[ticker] = round(self._prices[ticker], 2)
 ```
@@ -103,15 +105,14 @@ async def _run_loop(self) -> None:
         try:
             for ticker, price in self._sim.step().items():
                 self._cache.update(ticker=ticker, price=price)
-            if self._on_tick:      # To be added
-                self._on_tick()
         except Exception:
             logger.exception("Simulator step failed")
+        self._notify_tick()        # Every cycle, even after a failed step
         await asyncio.sleep(self._interval)
 ```
 
-- `start()` writes seed prices to the cache before the loop begins, so the first page load has data.
-- `add_ticker()` writes a price immediately, so a new ticker can be traded at once. It never raises `UnknownTickerError`: any valid symbol is accepted.
+- `start()` normalizes the tickers (skipping invalid ones) and writes seed prices to the cache before the loop begins, so the first page load has data and `open_price` is exactly the seed price.
+- `add_ticker()` writes a price immediately, so a new ticker can be traded at once. It raises `TickerError` only for a malformed symbol: any valid symbol is accepted.
 - Everything runs on the event loop. One step for 10 tickers takes about 0.04 ms, so no thread is needed.
 
 ## What to expect
@@ -121,10 +122,11 @@ async def _run_loop(self) -> None:
 | Typical move per step (standard deviation) | $0.01 (JPM) to $0.09 (NVDA) |
 | Steps with no visible change after rounding | 4% (NVDA) to 36% (JPM) |
 | AAPL–MSFT correlation | 0.59 (target 0.6) |
-| Typical 1-hour move without events | 0.8% |
-| Typical 1-hour move with events at 0.1% | **9.9%** |
+| Median 1-hour move (AAPL, 200 runs) without events | 0.35% |
+| Median 1-hour move with events at the default 0.05% | **4.9%** |
+| Median 1-hour move with events at 0.1% (the old default) | 6.7% |
 
-**Events, not GBM, drive most of the movement.** This keeps a short demo lively, but over hours prices drift far from their seeds. The simulator also runs around the clock, with no market close. For calmer long sessions, lower `event_probability`: at 0.0001 there is an event about every 8 minutes, and the typical 1-hour move is about 3%.
+**Events, not GBM, drive most of the movement.** This keeps a short demo lively, but over hours prices drift away from their seeds. The simulator also runs around the clock, with no market close. For calmer long sessions, lower `event_probability`: at 0.0001 there is an event about every 8 minutes.
 
 Prices are not saved. A restart returns every ticker to its seed price while positions keep their average cost, so P&L jumps. Unknown tickers get a new random price.
 
@@ -134,4 +136,4 @@ Prices are not saved. A restart returns every ticker to its seed price while pos
 - For repeatable runs, seed both generators: `np.random.seed(1)` and `random.seed(1)`.
 - Pass a short `update_interval` to `SimulatorDataSource` to keep async tests fast.
 
-Existing tests are in `backend/tests/market/test_simulator.py` and `test_simulator_source.py`. Still to add: the full 10-ticker matrix, and `on_tick`.
+Tests are in `backend/tests/market/test_simulator.py`, `test_simulator_source.py` and `test_session_open.py`. They cover the full 10-ticker matrix, the measured AAPL–MSFT correlation, the unbiased events, and `on_tick`. Async tests wait for a number of `on_tick` calls rather than sleeping for a fixed time.
