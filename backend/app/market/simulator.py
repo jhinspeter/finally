@@ -153,7 +153,8 @@ class GBMSimulator:
         if ticker in self._prices:
             return
         self._tickers.append(ticker)
-        self._prices[ticker] = SEED_PRICES.get(ticker, random.uniform(50.0, 300.0))
+        # Seeding with the symbol gives an unknown ticker the same price on every start
+        self._prices[ticker] = SEED_PRICES.get(ticker, random.Random(ticker).uniform(50.0, 300.0))
         self._params[ticker] = TICKER_PARAMS.get(ticker, dict(DEFAULT_PARAMS))
 
     def _rebuild_cholesky(self) -> None:

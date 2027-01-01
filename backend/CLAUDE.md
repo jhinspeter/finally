@@ -9,13 +9,44 @@ uv sync --extra dev   # Install all dependencies including test/lint tools
 
 ## Running the Server
 
-`app/main.py` (the FastAPI app and its lifespan) is not written yet. When it is, always pass
-`--timeout-graceful-shutdown`: an open SSE stream otherwise keeps uvicorn waiting forever on
-shutdown, and the lifespan cleanup never runs.
+Always pass `--timeout-graceful-shutdown`: an open SSE stream otherwise keeps uvicorn waiting
+forever on shutdown, and the lifespan cleanup never runs.
 
 ```bash
 uv run uvicorn app.main:app --port 8000 --timeout-graceful-shutdown 2
 ```
+
+`app/main.py` loads the root `.env` at import. The database is `<project root>/db/finally.db`, or
+`FINALLY_DB_PATH`. The frontend is served from `backend/static/` if it exists, else `frontend/out/`;
+without either, only the API runs.
+
+## How the App Fits Together
+
+- **`app/main.py`**: `create_app()` returns a new app; its lifespan opens the database, starts the
+  market data source with watchlist ∪ positions, and adds the routers that need them. Run each app
+  only once (tests call `create_app()` per client). The `/api/*` JSON 404 and the static files match
+  everything, so new routers go before `_add_fallback_routes()`.
+- **`app/services/`**: `TradingService` holds all trading, valuation and watchlist rules. The routes
+  and the chat both use it; don't change cash, positions or the watchlist anywhere else.
+- **`app/routes/`**: thin routers over the service. `errors.py` maps `TradingError` and `TickerError`
+  to 400 and `NotFoundError` to 404, so routes need no try/except.
+- **`app/db/`**: SQLite functions. Writes don't commit by themselves; wrap them in `transaction(conn)`.
+- **`app/chat/`**: the AI chat: prompt, LLM call, mock mode and action execution.
+
+### Concurrency
+
+There is one SQLite connection, used only on the event loop: routes are `async def` and database
+calls are synchronous. Never `await` inside `transaction(conn)`, because other requests share the
+connection. `TradingService` also runs its changes one at a time with a lock, because they await
+the market data source between database steps.
+
+### Behavior worth knowing
+
+- A position without a cached price (Massive only) is valued at its average cost, and no snapshot is
+  recorded until every position has a price.
+- A trade in an untracked ticker adds it to the watchlist first, and it stays there if the trade fails.
+- A sell that would leave less than 0.1 shares sells everything; the trade reports the quantity
+  really sold.
 
 ## Market Data API
 
@@ -64,9 +95,11 @@ The stream starts with `retry: 1000`, sends all tracked tickers whenever anythin
 
 ### Seed Data
 
-Default tickers: AAPL, GOOGL, MSFT, AMZN, TSLA, NVDA, META, JPM, V, NFLX. Seed prices and per-ticker volatility/drift params are in `app/market/seed_prices.py`. Simulated prices are not saved: a restart returns every ticker to its seed price.
+Default tickers: AAPL, GOOGL, MSFT, AMZN, TSLA, NVDA, META, JPM, V, NFLX. Seed prices and per-ticker volatility/drift params are in `app/market/seed_prices.py`. Simulated prices are not saved: a restart returns every ticker to its seed price. Tickers not in that file get one between $50 and $300 derived from the symbol, so it is the same on every start.
 
 ## Running Tests
+
+`tests/conftest.py` blanks the API keys, so tests never use the real ones from `.env`.
 
 ```bash
 uv run --extra dev pytest -v              # All tests

@@ -54,7 +54,7 @@ The jump multiplies the price by `exp(±s)`, so it is symmetric in log space: an
 | JPM | 195 | 0.18 | 0.04 |
 | V | 280 | 0.17 | 0.04 |
 | NFLX | 600 | 0.35 | 0.05 |
-| Any other | Random, 50–300 | 0.25 | 0.05 |
+| Any other | 50–300, derived from the symbol | 0.25 | 0.05 |
 
 Seed prices are plausible starting points, not current market prices.
 
@@ -128,7 +128,7 @@ async def _run_loop(self) -> None:
 
 **Events, not GBM, drive most of the movement.** This keeps a short demo lively, but over hours prices drift away from their seeds. The simulator also runs around the clock, with no market close. For calmer long sessions, lower `event_probability`: at 0.0001 there is an event about every 8 minutes.
 
-Prices are not saved. A restart returns every ticker to its seed price while positions keep their average cost, so P&L jumps. Unknown tickers get a new random price.
+Prices are not saved. A restart returns every ticker to its seed price while positions keep their average cost, so P&L jumps. Unknown tickers also return to the same price, because it is derived from the symbol.
 
 ## Testing
 

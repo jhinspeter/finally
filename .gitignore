@@ -205,3 +205,17 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# FinAlly
+# The Python rules above ignore every lib/; keep the frontend's source
+!frontend/**/lib/
+node_modules/
+.next/
+frontend/out/
+*.tsbuildinfo
+next-env.d.ts
+backend/static/
+db/*
+!db/.gitkeep
+test/test-results/
+test/playwright-report/

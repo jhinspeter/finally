@@ -1,0 +1,26 @@
+# Secrets and runtime data
+**/.env
+**/.env.*
+db/
+
+# Installed or generated on the host
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.coverage
+**/htmlcov
+**/*.tsbuildinfo
+frontend/.next
+frontend/out
+backend/static
+
+# Not needed in the image
+.git
+.github
+**/.claude
+backend/tests
+planning
+scripts
+test

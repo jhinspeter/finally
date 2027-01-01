@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Archivo Variable", "Arial Narrow", system-ui, sans-serif;
+
+  --color-canvas: #0d1117;
+  --color-panel: #131a23;
+  --color-raised: #1b2430;
+  --color-line: #273240;
+  --color-ink: #e6edf3;
+  --color-muted: #93a1b1;
+
+  --color-accent: #ecad0a;
+  --color-primary: #209dd7;
+  --color-submit: #753991;
+  --color-submit-hover: #8a48a9;
+
+  --color-up: #1fb592;
+  --color-down: #ec5563;
+  --color-heat-up: #0d7a61;
+  --color-heat-down: #b02f3e;
+  --color-heat-flat: #39444f;
+
+  --animate-flash-up: flash-up 500ms ease-out both;
+  --animate-flash-down: flash-down 500ms ease-out both;
+
+  @keyframes flash-up {
+    from {
+      background-color: color-mix(in srgb, var(--color-up) 55%, transparent);
+    }
+  }
+  @keyframes flash-down {
+    from {
+      background-color: color-mix(in srgb, var(--color-down) 55%, transparent);
+    }
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-size: 13px;
+    font-stretch: 88%;
+    line-height: 1.4;
+    word-spacing: 0.08em;
+    font-variant-numeric: tabular-nums;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line) transparent;
+  }
+}
+
+/* Workspace grid. Phone: one column. Tablet: two columns, the page scrolls.
+   Desktop: everything fits the window and panels scroll internally. */
+@layer components {
+  .workspace {
+    display: grid;
+    gap: 6px;
+    padding: 6px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "chart" "trade" "watch" "positions" "heatmap" "pnl" "chat";
+    grid-template-rows: 300px auto 420px 260px 260px 240px 480px;
+  }
+
+  @media (width >= 700px) {
+    .workspace {
+      grid-template-columns: 300px minmax(0, 1fr);
+      grid-template-areas:
+        "watch chart"
+        "watch trade"
+        "positions positions"
+        "pnl heatmap"
+        "chat chat";
+      grid-template-rows: 400px auto 240px 260px 460px;
+    }
+  }
+
+  @media (width >= 1200px) {
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      grid-template-columns:
+        clamp(290px, 21vw, 400px) minmax(0, 1.6fr) minmax(0, 1fr)
+        clamp(300px, 23vw, 440px);
+      grid-template-areas:
+        "watch chart chart chat"
+        "watch trade trade chat"
+        "pnl positions heatmap chat";
+      grid-template-rows: minmax(0, 1fr) auto minmax(200px, 34%);
+    }
+  }
+}
