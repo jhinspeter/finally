@@ -553,7 +553,7 @@ FastAPI serves the static frontend files and all API routes on port 8000. A `.do
 
 A single `docker-compose.yml` replaces per-OS start/stop scripts:
 - builds the image from the `Dockerfile`
-- maps port `8000:8000`
+- maps port `127.0.0.1:8000:8000`, so only this computer can open the app: it has no login, and the chat spends the user's OpenRouter credit
 - loads the root `.env` via `env_file`
 - mounts a named volume `finally-data` at `/app/db` (data persists across restarts)
 

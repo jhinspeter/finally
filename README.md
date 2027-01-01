@@ -11,7 +11,7 @@ docker compose up -d --build   # start
 docker compose down            # stop; your data is kept
 ```
 
-Open **http://localhost:8000**. The first build takes a few minutes.
+Open **http://localhost:8000**. The first build takes a few minutes. Only this computer can open the app, because it has no login; to allow other devices on your network, change the port in `docker-compose.yml` to `"8000:8000"`.
 
 To enable AI chat, copy `.env.example` to `.env`, add your [OpenRouter](https://openrouter.ai/keys) key and run the start command again. See [Configuration](#configuration).
 

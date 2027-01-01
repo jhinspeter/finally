@@ -4,7 +4,7 @@ services:
   app:
     build: .
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000" # this computer only: the app has no login
     env_file:
       - path: .env
         required: false # without .env: simulated prices, and AI chat is off
