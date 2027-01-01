@@ -2,34 +2,26 @@
 
 A Bloomberg-style trading terminal with an AI copilot: live streaming prices, a simulated $10,000 portfolio, and a chat assistant that can analyze positions and place trades. Built by coding agents as the capstone of an agentic AI coding course.
 
-> **Status:** in progress. The market data component (`backend/app/market/`) is complete, reviewed and tested (129 tests, 99% coverage). The API, database, frontend, AI chat and Docker setup are specified in [planning/PLAN.md](planning/PLAN.md) but not built yet. See [Section 14 of the plan](planning/PLAN.md#14-project-status) for details.
-
 ## Quick Start
 
-Requires [uv](https://docs.astral.sh/uv/) and Python 3.12+. No API keys are needed.
-
-Run the market simulator as a live terminal dashboard (60 seconds, or until Ctrl+C):
+Requires [Docker](https://docs.docker.com/get-docker/) with Compose 2.24 or later. No API keys are needed. This works the same on macOS, Linux and Windows:
 
 ```bash
-cd backend
-uv sync --extra dev
-uv run --extra dev market_data_demo.py
+docker compose up -d --build   # start
+docker compose down            # stop; your data is kept
 ```
 
-Sudden 2–5% jumps are rare by default (about one every 100 seconds). Add `--event-probability 0.02` to see them often, or `--duration 20` for a shorter run.
+Open **http://localhost:8000**. The first build takes a few minutes.
 
-Run the tests, linter and formatter check:
+To enable AI chat, copy `.env.example` to `.env`, add your [OpenRouter](https://openrouter.ai/keys) key and run the start command again. See [Configuration](#configuration).
 
-```bash
-cd backend
-uv run --extra dev pytest
-uv run --extra dev ruff check .
-uv run --extra dev ruff format --check .
-```
+On macOS and Linux, `scripts/finally.sh start` and `scripts/finally.sh stop` do the same. `start` also creates `.env` if it is missing and waits until the app is ready.
 
-## Planned Architecture
+The portfolio, watchlist and chat history are kept in a Docker volume. To delete them and start again with $10,000, run `docker compose down -v`.
 
-A single Docker container serving everything on port 8000:
+## Architecture
+
+A single Docker container serves everything on port 8000:
 
 | Layer | Technology |
 |---|---|
@@ -49,17 +41,66 @@ The details are in the [market data summary](planning/MARKET_DATA_SUMMARY.md) an
 
 ## Configuration
 
-Set these in a `.env` file in the project root (gitignored). None are needed for the demo above.
+Set these in a `.env` file in the project root (gitignored). All are optional. After a change, run `docker compose up -d` again.
 
 | Variable | Purpose |
 |---|---|
-| `OPENROUTER_API_KEY` | Enables AI chat (planned) |
-| `MASSIVE_API_KEY` | Uses real market data; needs a paid Massive plan (see above). Leave unset for the simulator. |
-| `LLM_MOCK` | `true` returns fixed AI responses for testing (planned) |
+| `OPENROUTER_API_KEY` | Enables AI chat. Without it, the chat replies that it is not configured. |
+| `MASSIVE_API_KEY` | Uses real market data; needs a paid Massive plan (see above). Leave empty for the simulator. |
+| `LLM_MOCK` | `true` returns fixed AI responses for testing |
+
+## Development
+
+Without Docker, you need [uv](https://docs.astral.sh/uv/), Python 3.12+ and Node.js 20+. Build the frontend, then start the backend, which serves it at http://localhost:8000:
+
+```bash
+cd frontend
+npm ci
+npm run build
+cd ../backend
+uv run uvicorn app.main:app --port 8000 --timeout-graceful-shutdown 2
+```
+
+Here the database is the file `db/finally.db`, separate from the Docker volume.
+
+Backend tests, linter and formatter check, from `backend/`:
+
+```bash
+uv run --extra dev pytest
+uv run --extra dev ruff check .
+uv run --extra dev ruff format --check .
+```
+
+Frontend tests, linter and type check, from `frontend/`:
+
+```bash
+npm test
+npm run lint
+npm run typecheck
+```
+
+End-to-end tests, in Docker with mocked AI and a throwaway database, from the project root:
+
+```bash
+docker compose -f test/docker-compose.test.yml up --build --exit-code-from playwright
+docker compose -f test/docker-compose.test.yml down
+```
+
+They also run without Docker: see [test/README.md](test/README.md).
+
+The market simulator also runs alone as a terminal dashboard, from `backend/`. Sudden jumps are rare by default; `--event-probability 0.02` shows them often:
+
+```bash
+uv run --extra dev market_data_demo.py
+```
 
 ## Project Layout
 
+- `frontend/` — Next.js app
 - `backend/` — Python backend ([details](backend/README.md))
+- `test/` — Playwright end-to-end tests
+- `scripts/` — start/stop script
+- `db/` — SQLite file for local runs without Docker
 - `planning/` — project spec ([PLAN.md](planning/PLAN.md)), the [market data summary](planning/MARKET_DATA_SUMMARY.md) and the [market data review](planning/MARKET_DATA_REVIEW.md)
 - `.github/workflows/` — Claude Code workflows: an automated review of each pull request (posted as a PR comment), and replies to `@claude` mentions in issues and pull requests
 

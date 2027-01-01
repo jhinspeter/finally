@@ -1,0 +1,13 @@
+"""REST API routers. Each factory returns a new router."""
+
+from .errors import register_error_handlers
+from .health import create_health_router
+from .portfolio import create_portfolio_router
+from .watchlist import create_watchlist_router
+
+__all__ = [
+    "create_health_router",
+    "create_portfolio_router",
+    "create_watchlist_router",
+    "register_error_handlers",
+]

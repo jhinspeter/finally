@@ -1,0 +1,40 @@
+# E2E tests: the app with mocked AI and a throwaway database, plus Playwright. From the project root:
+#   docker compose -f test/docker-compose.test.yml up --build --exit-code-from playwright
+#   docker compose -f test/docker-compose.test.yml down
+# It uses no .env file, no host port and no named volume, so it can run next to the real app.
+name: finally-test
+
+services:
+  # Do not call this "app": Chromium forces HTTPS for the host "app", as .app is an HTTPS-only domain
+  finally:
+    build: ..
+    environment:
+      LLM_MOCK: "true"
+      OPENROUTER_API_KEY: ""
+      MASSIVE_API_KEY: ""
+    tmpfs:
+      - /app/db:mode=1777
+
+  playwright:
+    # Must be the same version as @playwright/test in test/package-lock.json
+    image: mcr.microsoft.com/playwright:v1.66.1-noble
+    init: true
+    ipc: host
+    depends_on:
+      finally:
+        condition: service_healthy
+    environment:
+      BASE_URL: http://finally:8000
+      CI: "true"
+    volumes:
+      - .:/src:ro
+    working_dir: /tests
+    # Works on a copy, so nothing owned by root is written to the source tree. To get the failure traces:
+    #   docker compose -f test/docker-compose.test.yml cp playwright:/tests/test-results test/
+    command:
+      - bash
+      - -ec
+      - |
+        tar -C /src --exclude=./node_modules --exclude=./test-results --exclude=./playwright-report -cf - . | tar -xf -
+        npm ci
+        npx playwright test

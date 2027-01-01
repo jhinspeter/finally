@@ -4,6 +4,7 @@ import math
 import random
 
 import numpy as np
+import pytest
 
 from app.market.seed_prices import SEED_PRICES
 from app.market.simulator import GBMSimulator
@@ -57,8 +58,15 @@ class TestGBMSimulator:
         sim = GBMSimulator(tickers=["AAPL"])
         sim.remove_ticker("NOPE")  # Should not raise
 
-    def test_unknown_ticker_gets_random_seed_price(self):
-        """Test that unknown tickers get random seed prices."""
+    def test_unknown_ticker_seed_price_is_stable(self):
+        """An unknown ticker starts at the same price in every process."""
+        prices = [GBMSimulator(tickers=[t]).get_price(t) for t in ("PYPL", "PYPL", "ZZZZ")]
+        assert prices[0] == prices[1] != prices[2]
+        # A fixed value: it must not depend on Python's per-process string hashing
+        assert prices[0] == pytest.approx(296.1671)
+
+    def test_unknown_ticker_seed_price_range(self):
+        """Unknown tickers start between $50 and $300."""
         sim = GBMSimulator(tickers=["ZZZZ"])
         price = sim.get_price("ZZZZ")
         assert price is not None

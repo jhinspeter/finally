@@ -2,7 +2,7 @@
 
 ## Project Specification
 
-> **Current status:** the market data component is complete; everything else is still to be built. See [Section 14](#14-project-status).
+> **Current status:** every component is built and tested; only Massive mode has never run against the live service. See [Section 14](#14-project-status).
 
 ## 1. Vision
 
@@ -160,7 +160,7 @@ Both the simulator and the Massive client implement the same abstract interface.
 - Updates at ~500ms intervals
 - Correlated moves across tickers (e.g., tech stocks move together)
 - Occasional random "events" — sudden 2-5% moves on a ticker for drama
-- Starts from realistic seed prices (e.g., AAPL ~$190, GOOGL ~$175, etc.); unknown tickers get a random seed price between $50 and $300
+- Starts from realistic seed prices (e.g., AAPL ~$190, GOOGL ~$175, etc.); unknown tickers get a seed price between $50 and $300 derived from the symbol, so it is the same on every start
 - Runs as an in-process background task — no external dependencies
 
 ### Massive API (Optional)
@@ -576,7 +576,7 @@ Priority: backend unit tests first, then a small set of E2E smoke tests. Fronten
 
 ### Backend Unit Tests (pytest) — primary
 
-- Market data: complete (129 tests, 99% coverage), including `open_price` / `session_change_percent`, the `on_tick` callback and the SSE stream
+- Market data: complete (130 tests, 99% coverage), including `open_price` / `session_change_percent`, the `on_tick` callback and the SSE stream
 - Portfolio: trade execution, average cost, P&L calculations, edge cases (insufficient cash, insufficient shares, zero/negative/rounded-to-zero quantity, sell leaving < 0.1 share, selling at a loss, trading an untracked ticker)
 - Watchlist: add/remove, invalid tickers, removing a held ticker keeps it tracked
 - LLM: structured output parsing for all valid schemas, malformed responses, per-action independent execution, mock mode rules, missing API key message
@@ -603,20 +603,22 @@ Priority: backend unit tests first, then a small set of E2E smoke tests. Fronten
 
 ## 14. Project Status
 
-*Last updated: 2026-12-31.* Keep this section current: update it in the same PR as any change that finishes a component or changes what is known to work.
+*Last updated: 2027-01-01.* Keep this section current: update it in the same PR as any change that finishes a component or changes what is known to work.
 
 ### Components
 
 | Component | Status | Where |
 |---|---|---|
 | Market data (simulator, Massive client, price cache, SSE stream) | **Complete**, reviewed, tested | `backend/app/market/`, `backend/tests/market/` |
-| Database (schema, seed, lazy init) | Not started | `backend/app/db/` (Section 7) |
-| Portfolio and watchlist API | Not started | Sections 8–9 |
-| App entry point (`app/main.py`: lifespan, tracked tickers, snapshot recorder, static files) | Not started | Sections 3, 6–7 |
-| LLM chat | Not started | Section 10 |
-| Frontend | Not started | `frontend/` (Section 11) |
-| Docker and docker-compose | Not started | Section 12 |
-| E2E tests | Not started | `test/` (Section 13) |
+| Database (schema, seed, lazy init) | **Complete**, tested | `backend/app/db/`, `backend/tests/db/` |
+| Portfolio and watchlist API | **Complete**, tested | `backend/app/services/`, `backend/app/routes/` |
+| App entry point (`app/main.py`: lifespan, tracked tickers, snapshot recorder, static files) | **Complete**, tested | `backend/app/main.py` |
+| LLM chat | **Complete**, tested; checked briefly against live OpenRouter | `backend/app/chat/`, `backend/tests/chat/` |
+| Frontend | **Complete**, unit tested and checked in Chromium | `frontend/` |
+| Docker, docker-compose and `scripts/finally.sh` | **Complete**; built and run with Docker 29.1 and Compose 2.40, data survives a restart | Section 12 |
+| E2E tests | **Passing** (4 specs), locally and in the Docker test stack | `test/` |
+
+The interfaces between components and the `data-testid` values are in `planning/TEAM_CONTRACT.md`.
 
 ### Market data: what works
 
@@ -624,7 +626,7 @@ Priority: backend unit tests first, then a small set of E2E smoke tests. Fronten
 - **Massive:** polls snapshots every 15 s, rejects unknown tickers, and tolerates outages and rate limits. It needs a **paid** plan (Section 6).
 - **Cache and stream:** a session open price per ticker; SSE events only when something changed; a heartbeat after 15 s of silence.
 - **`on_tick`:** runs after every cycle, ready for the snapshot recorder.
-- **Quality:** 129 tests pass, stable over repeated runs; `ruff check` and `ruff format` are clean; coverage is 99%.
+- **Quality:** 130 tests pass, stable over repeated runs; `ruff check` and `ruff format` are clean; coverage is 99%.
 
 The API is summarized in `backend/CLAUDE.md`, the design and its rationale in `planning/MARKET_DATA_SUMMARY.md` and `planning/MARKET_DATA_DESIGN.md`, and the review with how each finding was fixed in `planning/MARKET_DATA_REVIEW.md`.
 
@@ -632,20 +634,15 @@ The API is summarized in `backend/CLAUDE.md`, the design and its rationale in `p
 
 - **Massive has never run against the live API.** It has been tested only against a local fake server. Test it with a paid key before relying on it.
 - **Free Massive keys give no prices.** An end-of-day fallback was designed but not built (`git show f85f79d:planning/MARKET_INTERFACE.md`).
-- **Simulated prices are not saved.** A restart resets them to the seed prices while average costs persist, so unrealized P&L jumps after a restart.
-- **There is no `.env.example` yet.** When it is added, it should say that `MASSIVE_API_KEY` needs a paid plan.
+- **Simulated prices are not saved.** A restart resets them to the seed prices while average costs persist, so unrealized P&L can jump after a restart. Tickers outside the seed list always restart at the same price, derived from the symbol.
+- **Live LLM testing is light:** two messages (one with a trade and a watchlist change, one question) worked. Cerebras is preferred, not forced, so OpenRouter may fall back to another provider.
+- **Chat right after a restart can be slow.** litellm takes several seconds to import. It loads in the background at startup, and an early message waits for it.
+- **Shutdown with an open price stream** takes about 2 seconds and logs a harmless `CancelledError` traceback.
 
 ### Next steps
 
-In dependency order:
-
-1. **Database layer** (`backend/app/db/`): schema, seed data and lazy init, with tests.
-2. **Portfolio and watchlist services and routes** (Sections 8–9). Catch `TickerError` and return a 400. Call `source.remove_ticker()` only when no position is held.
-3. **`app/main.py`**: the lifespan starts the source with watchlist ∪ positions and registers the 30 s snapshot recorder as `on_tick`; it also includes `create_stream_router(cache)` and mounts the static frontend last.
-4. **LLM chat** (Section 10): structured outputs, mock mode, per-action results.
-5. **Frontend** (Section 11).
-6. **Docker** (Section 12): uvicorn must run with `--timeout-graceful-shutdown 2`.
-7. **E2E smoke tests** (Section 13).
+1. Try Massive mode with a paid key.
+2. Optional: deploy to a cloud container platform (Section 12).
 
 ### Working conventions
 
@@ -664,3 +661,5 @@ In dependency order:
 | #10 | 2026-12-31 | Fixed all review findings; docs updated to match the code |
 | #11 | 2026-12-31 | PR review workflow gets write access and `--comment` |
 | #12 | 2026-12-31 | README update and this status section; first PR where the automated review posted its findings |
+| #13 | 2026-12-31 | Fixed the market simulator terminal demo |
+| #14 | 2027-01-01 | The rest of the platform, built by an agent team: database, API, AI chat, frontend, Docker and E2E tests; stable simulator prices for unlisted tickers |
